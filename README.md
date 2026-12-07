@@ -1,16 +1,17 @@
 # Selling videos with Bunny Stream and Stripe
 
-A paywall for a single video with no app server and no user accounts. One Edge Script sits in front of a static site. Bunny Stream won't play the video without a signed token, and the script won't sign that token until Stripe confirms the payment.
+A paywall for a single video with no app server, no user accounts and no database. One Edge Script sits in front of a static site. Bunny Stream won't play the video without a signed token, and the script won't sign that token until Stripe confirms the payment.
 
 This is the finished project from the tutorial **Selling Videos with Bunny Stream and Stripe**.
 
 ## How it works
 
 - **Bunny Stream** hosts the video and refuses to play it without a signed token.
-- **Bunny Storage** serves the static HTML behind a Pull Zone.
-- **An Edge Script** runs as middleware on that Pull Zone. It creates the checkout session, checks that Stripe has marked it paid, sets a signed access cookie, and signs the player URL.
+- **Bunny Storage** serves the static sales page behind a Pull Zone.
+- **An Edge Script** runs as middleware on that Pull Zone. It creates the Checkout Session, builds the watch page with a signed player URL for each paid visit, and emails the buyer their watch link.
 - **Stripe Checkout** collects the money. With Managed Payments on, Stripe is the merchant of record and handles the tax on sales in the countries it covers.
-- **Bunny Database** stores each purchase, and an emailed access code lets the buyer watch on another device.
+
+The Checkout Session ID is the access key. Stripe sends the buyer to `/watch?session_id=cs_...` after paying, and the script asks Stripe whether that session is paid on every visit. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database.
 
 The script is the only component that holds secrets.
 
@@ -19,10 +20,7 @@ The script is the only component that holds secrets.
 | Path | What it is |
 | --- | --- |
 | `public/index.html` | The sales page. The buy button is a plain form that posts to `/buy`. |
-| `public/watch.html` | The player page, with an empty `iframe#player` the script fills in. |
-| `public/unlock.html` | Where a returning buyer enters their access code. |
-| `script/main.ts` | The Edge Script: routes, the gate, Stripe, the webhook and the signed player URL. |
-| `schema.sql` | The `purchases` table for Bunny Database. |
+| `script/main.ts` | The Edge Script: routes, Stripe, the watch page and the webhook. |
 | `.env.example` | Every environment variable the script needs. |
 
 ## Routes
@@ -30,10 +28,8 @@ The script is the only component that holds secrets.
 | Route | What the script does |
 | --- | --- |
 | `POST /buy` | Creates a Checkout Session and redirects to Stripe. |
-| `GET /thanks?session_id=...` | Asks Stripe if the session is paid, records it, sets the cookie. |
-| `POST /unlock` | Checks an access code against the database and sets the cookie. |
-| `POST /webhooks/stripe` | Verifies Stripe's signature and records `checkout.session.completed`. |
-| `GET /watch.html` | Redirects to `/unlock.html` without a valid cookie, otherwise signs the player URL. |
+| `GET /watch?session_id=...` | Asks Stripe if the session is paid, then returns the watch page with a freshly signed player URL. Anything else goes back to the sales page. |
+| `POST /webhooks/stripe` | Verifies Stripe's signature and emails the watch link on `checkout.session.completed`. |
 
 ## Set it up
 
@@ -55,7 +51,7 @@ To read the token authentication key from the CLI instead of the dashboard:
 bunny stream libraries security show <library> --show-secret
 ```
 
-### 2. Publish the pages
+### 2. Publish the sales page
 
 ```bash
 bunny sites create video-shop
@@ -118,38 +114,24 @@ bunny api POST /pullzone/<pull-zone-id> \
   --body '{"MiddlewareScriptId": <script-id>, "EdgeScriptExecutionPhase": 2}'
 ```
 
-If the client hooks don't run, the gate doesn't either and no error tells you. You can check the setting under the Pull Zone's **General > Origin**.
+If the client hooks don't run, the routes don't either and no error tells you. You can check the setting under the Pull Zone's **General > Origin**.
 
-### 5. Create the database
+### 5. Set the variables and deploy
 
-Run these from the script's project folder. Create the database and an auth token:
-
-```bash
-bunny db create --name video-shop --link --token --save-env
-```
-
-The CLI writes `BUNNY_DATABASE_URL` and `BUNNY_DATABASE_AUTH_TOKEN` to a `.env` file. Create the table, passing the path to this repo's `schema.sql`:
-
-```bash
-bunny db shell -e schema.sql
-```
-
-Push both values to the script, storing the token as a secret:
-
-```bash
-bunny scripts env push --all --secrets BUNNY_DATABASE_AUTH_TOKEN
-```
-
-### 6. Set the variables and deploy
-
-Set each remaining variable from `.env.example`, using `--secret` for the secrets:
+Set each variable from `.env.example`, using `--secret` for the secrets:
 
 ```bash
 bunny scripts env set SITE_URL https://sites-video-shop-<suffix>.b-cdn.net
 ```
 
 ```bash
-bunny scripts env set COOKIE_SECRET <long-random-string> --secret
+bunny scripts env set STRIPE_SECRET_KEY rk_test_... --secret
+```
+
+Or fill in a local `.env` and push it in one go:
+
+```bash
+bunny scripts env push --all --secrets STRIPE_SECRET_KEY,STRIPE_WEBHOOK_SECRET,STREAM_TOKEN_KEY,RESEND_API_KEY
 ```
 
 Deploy it:
@@ -160,21 +142,24 @@ bunny scripts deploy <file>
 
 ## Check it works
 
-1. `curl -I https://<your-site>/watch.html` returns a `303` to `/unlock.html`.
+1. `curl -I https://<your-site>/watch?session_id=cs_test_made_up` returns a `303` to `/`.
 2. The unsigned player URL, `https://player.mediadelivery.net/embed/{library_id}/{video_id}`, returns `403`.
 3. The `playlist.m3u8` URL from the watch page's network tab returns `403` once you remove its query string.
-4. `/thanks?session_id=cs_test_made_up` sends you back to the sales page.
-5. A test purchase with card `4242 4242 4242 4242` lands on `/watch.html` with the video playing, and the access code email arrives alongside Link's receipt.
-6. The emailed code unlocks the video in a private window.
+4. A test purchase with card `4242 4242 4242 4242` lands on `/watch?session_id=...` with the video playing, and the email with the same link arrives alongside Link's receipt.
+5. The emailed link plays the video in a private window.
 
-If the watch page loads without a cookie, **Run script before cache** is switched off on the Pull Zone. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
+If `/watch` returns the sales page or a 404 instead of the redirect, **Run script before cache** is switched off on the Pull Zone. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
 
 ## What this leaves out
 
+- Anyone with a watch link can watch. That's the price of having no accounts and no database.
+- Refunds don't revoke access, because a refunded Checkout Session still reports `paid`. To cut a refunded buyer off, expand `payment_intent.latest_charge` when fetching the session and check `refunded`.
+- Every visit to the watch page makes one Stripe API call, so the page doesn't load while Stripe is down.
+- Stripe can deliver a webhook more than once, so a buyer may occasionally get the email twice.
 - Buyers can still save the video with a download tool. MediaCage Enterprise DRM is strongly recommended for content you need to protect.
 - A copied player link stops working with its four-hour token, but the file URLs the player loads last up to ten hours.
 - Allowed domains only stops other sites that send a referrer. A request with no referrer still passes.
-- A code works for whoever holds it.
-- Refunds don't revoke access. The `revoked` column is there for when you add a `charge.refunded` handler.
 - Tax outside the countries Managed Payments covers. Stripe Tax can calculate and collect it inside Checkout.
-- A catalogue. That needs a video ID on each purchase and in the cookie's signature.
+- A catalogue. That needs a price and video ID per product, and a check that the paid session bought the video being watched.
+
+The [`htmlrewriter-cookie`](https://github.com/jamie-at-bunny/bunny-stream-paywall-stripe/tree/htmlrewriter-cookie) tag has an earlier version that keeps every page a static file, rewrites the player URL with `HTMLRewriter`, and gates access with a signed cookie, Bunny Database and an emailed access code.
