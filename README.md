@@ -41,7 +41,13 @@ You'll need a [bunny.net](https://bunny.net) account with the bunny.net CLI inst
 
 ### 1. Lock the video
 
-Upload your video to a Stream library. Under **Stream > your library > Security**, turn on **embed view token authentication**, copy the **Token authentication key**, and add your site's hostname to **Allowed domains**.
+Upload your video to a Stream library. Under **Stream > your library > Security**, turn on **embed view token authentication** and **CDN token authentication**, copy the **Token authentication key**, and add your site's hostname to **Allowed domains**.
+
+The embed token only guards the player page. CDN token authentication signs the playlist and MP4 URLs behind it, which would otherwise work for anyone who copied them. It covers every direct URL in the library, thumbnails and previews included, so a Stream thumbnail used as a poster image on a public page returns a 403. The same switch from the CLI:
+
+```bash
+bunny stream libraries security update <library> --cdn-token
+```
 
 ### 2. Publish the pages
 
@@ -139,15 +145,18 @@ Finally, open the Pull Zone, go to **General > Origin** and turn on **Run script
 
 1. `curl -I https://<your-site>/watch.html` returns a `303` to `/unlock.html`.
 2. The unsigned player URL, `https://player.mediadelivery.net/embed/{library_id}/{video_id}`, returns `403`.
-3. `/thanks?session_id=cs_test_made_up` sends you back to the sales page.
-4. A test purchase with card `4242 4242 4242 4242` lands on `/watch.html` with the video playing, and the access code email arrives alongside Link's receipt.
-5. The emailed code unlocks the video in a private window.
+3. The `playlist.m3u8` URL from the watch page's network tab returns `403` once you remove its query string.
+4. `/thanks?session_id=cs_test_made_up` sends you back to the sales page.
+5. A test purchase with card `4242 4242 4242 4242` lands on `/watch.html` with the video playing, and the access code email arrives alongside Link's receipt.
+6. The emailed code unlocks the video in a private window.
 
 If the watch page loads without a cookie, **Run script before cache** is switched off on the Pull Zone. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
 
 ## What this leaves out
 
-- Buyers can save the video with a browser extension. MediaCage Basic DRM stops most download tools, and MediaCage Enterprise DRM is the option for premium content.
+- Buyers can still save the video with a download tool. MediaCage Enterprise DRM is strongly recommended for content you need to protect.
+- A copied player link stops working with its four-hour token, but the file URLs the player loads last up to ten hours.
+- Allowed domains only stops other sites that send a referrer. A request with no referrer still passes.
 - A code works for whoever holds it.
 - Refunds don't revoke access. The `revoked` column is there for when you add a `charge.refunded` handler.
 - Tax outside the countries Managed Payments covers. Stripe Tax can calculate and collect it inside Checkout.
