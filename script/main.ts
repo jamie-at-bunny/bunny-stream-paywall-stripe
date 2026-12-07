@@ -117,6 +117,8 @@ async function startCheckout() {
       mode: "payment",
       "line_items[0][price]": env.STRIPE_PRICE_ID,
       "line_items[0][quantity]": "1",
+      // Makes Stripe the merchant of record, so it handles the tax on this sale.
+      "managed_payments[enabled]": "true",
       // {CHECKOUT_SESSION_ID} is a literal string. Stripe swaps in the real ID.
       success_url: `${env.SITE_URL}/thanks?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${env.SITE_URL}/`,
@@ -140,8 +142,8 @@ async function confirmPurchase(url: URL) {
     const recent = Date.now() / 1000 - session.created < ONE_DAY;
     if (session.payment_status !== "paid" || !recent) return redirect("/");
 
-    // A paid buyer still gets the cookie when fulfil fails. The webhook retries it.
-    await fulfil(session).catch((error) => console.error("fulfil failed", error));
+    // A paid buyer still gets the cookie when fulfill fails. The webhook retries it.
+    await fulfill(session).catch((error) => console.error("fulfill failed", error));
     return redirect("/watch.html", await accessCookie());
   } catch {
     return redirect("/");
@@ -155,7 +157,7 @@ async function confirmPurchase(url: URL) {
 // Called from the success redirect and the webhook, sometimes within the same
 // second, so the insert ignores a session it has already seen and the email
 // only goes out when a new row lands.
-async function fulfil(session: CheckoutSession) {
+async function fulfill(session: CheckoutSession) {
   const email = session.customer_details?.email;
   if (!email) throw new Error(`Session ${session.id} has no email`);
 
@@ -238,7 +240,7 @@ async function stripeWebhook(request: Request) {
     const event = StripeEvent.parse(JSON.parse(payload));
     if (event.type === "checkout.session.completed") {
       const session = CheckoutSession.parse(event.data.object);
-      if (session.payment_status === "paid") await fulfil(session);
+      if (session.payment_status === "paid") await fulfill(session);
     }
     return new Response("ok");
   } catch (error) {
