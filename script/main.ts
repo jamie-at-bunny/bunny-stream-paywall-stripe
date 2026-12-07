@@ -97,16 +97,25 @@ async function startCheckout() {
   return redirect(session.url);
 }
 
+// The charge comes back inside the session, so one request answers both
+// "was it paid?" and "was it refunded?".
+const SessionWithCharge = CheckoutSession.extend({
+  payment_intent: z
+    .object({ latest_charge: z.object({ refunded: z.boolean() }).nullable() })
+    .nullable(),
+});
+
 // The session ID is the access key. Anyone can type one into a URL, so every
-// visit asks Stripe whether that session was paid.
+// visit asks Stripe whether that session was paid and not refunded since.
 async function isPaid(id: string | null) {
   if (!id?.startsWith("cs_")) return false;
   try {
     const session = await stripe(
-      CheckoutSession,
-      `checkout/sessions/${encodeURIComponent(id)}`,
+      SessionWithCharge,
+      `checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent.latest_charge`,
     );
-    return session.payment_status === "paid";
+    const refunded = session.payment_intent?.latest_charge?.refunded ?? false;
+    return session.payment_status === "paid" && !refunded;
   } catch {
     return false;
   }

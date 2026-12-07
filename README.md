@@ -11,7 +11,7 @@ This is the finished project from the tutorial **Selling Videos with Bunny Strea
 - **An Edge Script** runs as middleware on that Pull Zone. It creates the Checkout Session, builds the watch page with a signed player URL for each paid visit, and emails the buyer their watch link.
 - **Stripe Checkout** collects the money. With Managed Payments on, Stripe is the merchant of record and handles the tax on sales in the countries it covers.
 
-The Checkout Session ID is the access key. Stripe sends the buyer to `/watch?session_id=cs_...` after paying, and the script asks Stripe whether that session is paid on every visit. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database.
+The Checkout Session ID is the access key. Stripe sends the buyer to `/watch?session_id=cs_...` after paying, and the script asks Stripe whether that session is paid on every visit. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database. A full refund switches the link off.
 
 The script is the only component that holds secrets.
 
@@ -28,7 +28,7 @@ The script is the only component that holds secrets.
 | Route | What the script does |
 | --- | --- |
 | `POST /buy` | Creates a Checkout Session and redirects to Stripe. |
-| `GET /watch?session_id=...` | Asks Stripe if the session is paid, then returns the watch page with a freshly signed player URL. Anything else goes back to the sales page. |
+| `GET /watch?session_id=...` | Asks Stripe if the session is paid and not refunded, then returns the watch page with a freshly signed player URL. Anything else goes back to the sales page. |
 | `POST /webhooks/stripe` | Verifies Stripe's signature and emails the watch link on `checkout.session.completed`. |
 
 ## Set it up
@@ -77,7 +77,7 @@ stripe prices create \
 
 Open **Settings > Managed Payments** in the Stripe Dashboard and accept its terms. Managed Payments makes Stripe the merchant of record, so Stripe calculates, collects, and remits the tax in the countries it covers. It needs your account's default API version to be `2025-03-31.basil` or later. To handle the tax yourself, remove the `managed_payments[enabled]` line from `startCheckout` in `script/main.ts`.
 
-Create a restricted API key that can only read and write Checkout Sessions.
+Create a restricted API key with write access to Checkout Sessions and read access to PaymentIntents and Charges. The script reads the charge to spot refunds.
 
 Add a webhook endpoint for the `checkout.session.completed` event and copy the signing secret from the `secret` field of the response:
 
@@ -153,7 +153,7 @@ If `/watch` returns the sales page or a 404 instead of the redirect, **Run scrip
 ## What this leaves out
 
 - Anyone with a watch link can watch. That's the price of having no accounts and no database.
-- Refunds don't revoke access, because a refunded Checkout Session still reports `paid`. To cut a refunded buyer off, expand `payment_intent.latest_charge` when fetching the session and check `refunded`.
+- A partial refund leaves the link working. A full refund switches it off on the next visit.
 - Every visit to the watch page makes one Stripe API call, so the page doesn't load while Stripe is down.
 - Stripe can deliver a webhook more than once, so a buyer may occasionally get the email twice.
 - Buyers can still save the video with a download tool. MediaCage Enterprise DRM is strongly recommended for content you need to protect.
