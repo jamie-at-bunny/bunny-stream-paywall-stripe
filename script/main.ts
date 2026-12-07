@@ -281,8 +281,14 @@ BunnySDK.net.http
     if (route === "POST /unlock") return unlock(request);
     if (route === "POST /webhooks/stripe") return stripeWebhook(request);
 
-    if (url.pathname === "/watch.html" && !(await hasAccess(request))) {
-      return redirect("/unlock.html");
+    if (url.pathname === "/watch.html") {
+      if (!(await hasAccess(request))) return redirect("/unlock.html");
+
+      // HTMLRewriter can't parse a compressed body, and browsers accept zstd,
+      // which the CDN may hand back as-is. Ask for the page uncompressed.
+      const headers = new Headers(request.headers);
+      headers.set("Accept-Encoding", "identity");
+      return new Request(request, { headers });
     }
 
     return request;

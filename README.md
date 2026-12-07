@@ -49,6 +49,12 @@ The embed token only guards the player page. CDN token authentication signs the 
 bunny stream libraries security update <library> --cdn-token
 ```
 
+To read the token authentication key from the CLI instead of the dashboard:
+
+```bash
+bunny stream libraries security show <library> --show-secret
+```
+
 ### 2. Publish the pages
 
 ```bash
@@ -58,6 +64,8 @@ bunny sites create video-shop
 ```bash
 bunny sites deploy ./public
 ```
+
+The site is served at `https://sites-video-shop-<suffix>.b-cdn.net`. `bunny sites show` prints the URL and the Pull Zone ID, which you'll need in step 4.
 
 ### 3. Set up Stripe
 
@@ -93,13 +101,24 @@ stripe listen \
 
 ### 4. Create the script
 
-Create a middleware script and attach it to the site's Pull Zone:
+Scaffold a middleware script project, then create the script on bunny.net from inside the project folder. `--no-pull-zone` stops the CLI creating a second Pull Zone, since the script belongs on the site's:
 
 ```bash
 bunny scripts init --name video-shop-gate --type middleware
+cd video-shop-gate
+bunny scripts create video-shop-gate --type middleware --no-pull-zone
 ```
 
 Replace the scaffolded entry file with `script/main.ts`.
+
+Attach the script to the site's Pull Zone and turn on **Run script before cache** (`EdgeScriptExecutionPhase` 2) in one call, using the Pull Zone ID from `bunny sites show` and the script ID from `bunny scripts create`:
+
+```bash
+bunny api POST /pullzone/<pull-zone-id> \
+  --body '{"MiddlewareScriptId": <script-id>, "EdgeScriptExecutionPhase": 2}'
+```
+
+If the client hooks don't run, the gate doesn't either and no error tells you. You can check the setting under the Pull Zone's **General > Origin**.
 
 ### 5. Create the database
 
@@ -126,7 +145,7 @@ bunny scripts env push --all --secrets BUNNY_DATABASE_AUTH_TOKEN
 Set each remaining variable from `.env.example`, using `--secret` for the secrets:
 
 ```bash
-bunny scripts env set SITE_URL https://video-shop.b-cdn.net
+bunny scripts env set SITE_URL https://sites-video-shop-<suffix>.b-cdn.net
 ```
 
 ```bash
@@ -138,8 +157,6 @@ Deploy it:
 ```bash
 bunny scripts deploy <file>
 ```
-
-Finally, open the Pull Zone, go to **General > Origin** and turn on **Run script before cache**. If it's off, the gate doesn't run and no error tells you.
 
 ## Check it works
 
