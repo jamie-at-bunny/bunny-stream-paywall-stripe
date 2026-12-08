@@ -1,3 +1,5 @@
+![Sell a video with Stripe Checkout, built on bunny.net.](.github/cover.png)
+
 # Selling videos with Bunny Stream and Stripe
 
 A paywall for a single video with no app server, no user accounts and no database. One Edge Script sits in front of a static site. Bunny Stream won't play the video without a signed token, and the script won't sign that token until Stripe confirms the payment.
