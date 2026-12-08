@@ -1,4 +1,4 @@
-![Sell a video. Skip the backend. Built with bunny.net and Stripe.](.github/cover.png)
+![Sell a video with Stripe Checkout, built on bunny.net.](.github/cover.png)
 
 # Selling videos with Bunny Stream and Stripe
 
