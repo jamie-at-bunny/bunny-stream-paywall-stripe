@@ -2,9 +2,9 @@
 
 # Selling videos with Bunny Stream and Stripe
 
-A paywall for a single video with no app server, no user accounts and no database. One Edge Script sits in front of a static site. Bunny Stream won't play the video without a signed token, and the script won't sign that token until Stripe confirms the payment.
+A paywall for a single video with no app server, no user accounts, and no database. One Edge Script sits in front of a static site. Bunny Stream won't play the video without a signed token, and the script won't sign that token until Stripe confirms the payment.
 
-This is the finished project from the tutorial **Selling Videos with Bunny Stream and Stripe**.
+This is the finished project from the tutorial **Selling videos with Bunny Stream and Stripe**.
 
 ## How it works
 
@@ -13,7 +13,7 @@ This is the finished project from the tutorial **Selling Videos with Bunny Strea
 - **An Edge Script** runs as middleware on that Pull Zone. It creates the Checkout Session, builds the watch page with a signed player URL for each paid visit, and emails the buyer their watch link.
 - **Stripe Checkout** collects the money. With Managed Payments on, Stripe is the merchant of record and handles the tax on sales in the countries it covers.
 
-The Checkout Session ID is the access key. Stripe sends the buyer to `/watch?session_id=cs_...` after paying, and the script asks Stripe whether that session is paid on every visit. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database. A full refund switches the link off.
+The Checkout Session ID is the access key. Stripe sends the buyer to `/watch?session_id=cs_...` after paying, and on every visit, the script asks Stripe whether that session is paid. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database. A full refund switches the link off.
 
 The script is the only component that holds secrets.
 
@@ -22,7 +22,7 @@ The script is the only component that holds secrets.
 | Path | What it is |
 | --- | --- |
 | `public/index.html` | The sales page. The buy button is a plain form that posts to `/buy`. |
-| `script/main.ts` | The Edge Script: routes, Stripe, the watch page and the webhook. |
+| `script/main.ts` | The Edge Script: routes, Stripe, the watch page, and the webhook. |
 | `.env.example` | Every environment variable the script needs. |
 
 ## Routes
@@ -30,7 +30,7 @@ The script is the only component that holds secrets.
 | Route | What the script does |
 | --- | --- |
 | `POST /buy` | Creates a Checkout Session and redirects to Stripe. |
-| `GET /watch?session_id=...` | Asks Stripe if the session is paid and not refunded, then returns the watch page with a freshly signed player URL. Anything else goes back to the sales page. |
+| `GET /watch?session_id=...` | Asks Stripe if the session is paid and not fully refunded, then returns the watch page with a freshly signed player URL. Anything else goes back to the sales page. |
 | `POST /webhooks/stripe` | Verifies Stripe's signature and emails the watch link on `checkout.session.completed`. |
 
 ## Set it up
@@ -41,10 +41,10 @@ You'll need a [bunny.net](https://bunny.net) account with the bunny.net CLI inst
 
 Upload your video to a Stream library. Under **Stream > your library > Security**, turn on **embed view token authentication** and **CDN token authentication**, copy the **Token authentication key**, and add your site's hostname to **Allowed domains**.
 
-The embed token only guards the player page. CDN token authentication signs the playlist and MP4 URLs behind it, which would otherwise work for anyone who copied them. It covers every direct URL in the library, thumbnails and previews included, so a Stream thumbnail used as a poster image on a public page returns a 403. The same switch from the CLI:
+The embed token only guards the player page. CDN token authentication signs the playlist and MP4 URLs behind it, which would otherwise work for anyone who copied them. It covers every direct URL in the library, thumbnails and previews included, so a Stream thumbnail used as a poster image on a public page returns a 403. Both switches from the CLI:
 
 ```bash
-bunny stream libraries security update <library> --cdn-token
+bunny stream libraries security update <library> --embed-token --cdn-token
 ```
 
 To read the token authentication key from the CLI instead of the dashboard:
@@ -99,7 +99,7 @@ stripe listen \
 
 ### 4. Create the script
 
-Scaffold a middleware script project, then create the script on bunny.net from inside the project folder. `--no-pull-zone` stops the CLI creating a second Pull Zone, since the script belongs on the site's:
+Scaffold a middleware script project, then create the script on bunny.net from inside the project folder. `--no-pull-zone` stops the CLI from creating a second Pull Zone, since the script belongs on the site's:
 
 ```bash
 bunny scripts init --name video-shop-gate --type middleware
@@ -162,6 +162,6 @@ If `/watch` returns the sales page or a 404 instead of the redirect, **Run scrip
 - A copied player link stops working with its four-hour token, but the file URLs the player loads last up to ten hours.
 - Allowed domains only stops other sites that send a referrer. A request with no referrer still passes.
 - Tax outside the countries Managed Payments covers. Stripe Tax can calculate and collect it inside Checkout.
-- A catalogue. That needs a price and video ID per product, and a check that the paid session bought the video being watched.
+- A catalog. That needs a price and video ID per product, and a check that the paid session bought the video being watched.
 
-The [`htmlrewriter-cookie`](https://github.com/jamie-at-bunny/bunny-stream-paywall-stripe/tree/htmlrewriter-cookie) tag has an earlier version that keeps every page a static file, rewrites the player URL with `HTMLRewriter`, and gates access with a signed cookie, Bunny Database and an emailed access code.
+The [`htmlrewriter-cookie`](https://github.com/jamie-at-bunny/bunny-stream-paywall-stripe/tree/htmlrewriter-cookie) tag has an earlier version that keeps every page a static file, rewrites the player URL with `HTMLRewriter`, and gates access with a signed cookie, Bunny Database, and an emailed access code.
