@@ -9,11 +9,11 @@ This is the finished project from the tutorial **Selling videos with Bunny Strea
 ## How it works
 
 - **Bunny Stream** hosts the video and refuses to play it without a signed token.
-- **Bunny Storage** serves the static sales page behind a Pull Zone.
-- **An Edge Script** runs as middleware on that Pull Zone. It creates the Checkout Session, builds the watch page with a signed player URL for each paid visit, and emails the buyer their watch link.
+- **Bunny Storage** serves the static sales and watch pages behind a Pull Zone.
+- **An Edge Script** runs as middleware on that Pull Zone. It creates the Checkout Session, checks each visit to the watch page with Stripe, uses `HTMLRewriter` to fill in the player with a signed URL, and emails the buyer their watch link.
 - **Stripe Checkout** collects the money. With Managed Payments on, Stripe is the merchant of record and handles the tax on sales in the countries it covers.
 
-The Checkout Session ID is the access key. Stripe sends the buyer to `/watch?session_id=cs_...` after paying, and on every visit, the script asks Stripe whether that session is paid. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database. A full refund switches the link off.
+The Checkout Session ID is the access key. Stripe sends the buyer to `/watch.html?session_id=cs_...` after paying, and on every visit, the script asks Stripe whether that session is paid. The same link goes out by email, so it works on any device. Anyone with the link can watch, which is the tradeoff for needing no accounts and no database. A full refund switches the link off.
 
 The script is the only component that holds secrets.
 
@@ -22,7 +22,8 @@ The script is the only component that holds secrets.
 | Path | What it is |
 | --- | --- |
 | `public/index.html` | The sales page. The buy button is a plain form that posts to `/buy`. |
-| `script/main.ts` | The Edge Script: routes, Stripe, the watch page, and the webhook. |
+| `public/watch.html` | The watch page, with an empty player the script fills in. |
+| `script/main.ts` | The Edge Script: routes, Stripe, the watch page gate, and the webhook. |
 | `.env.example` | Every environment variable the script needs. |
 
 ## Routes
@@ -30,7 +31,7 @@ The script is the only component that holds secrets.
 | Route | What the script does |
 | --- | --- |
 | `POST /buy` | Creates a Checkout Session and redirects to Stripe. |
-| `GET /watch?session_id=...` | Asks Stripe if the session is paid and not fully refunded, then returns the watch page with a freshly signed player URL. Anything else goes back to the sales page. |
+| `/watch.html?session_id=...` | Asks Stripe if the session is paid and not fully refunded, then lets the request through to the static page and sets the player's `src` to a freshly signed URL on the way out. Anything else goes back to the sales page. |
 | `POST /webhooks/stripe` | Verifies Stripe's signature and emails the watch link on `checkout.session.completed`. |
 
 ## Set it up
@@ -144,13 +145,13 @@ bunny scripts deploy <file>
 
 ## Check it works
 
-1. `curl -I https://<your-site>/watch?session_id=cs_test_made_up` returns a `303` to `/`.
+1. `curl -I "https://<your-site>/watch.html?session_id=cs_test_made_up"` returns a `303` to `/`.
 2. The unsigned player URL, `https://player.mediadelivery.net/embed/{library_id}/{video_id}`, returns `403`.
 3. The `playlist.m3u8` URL from the watch page's network tab returns `403` once you remove its query string.
-4. A test purchase with card `4242 4242 4242 4242` lands on `/watch?session_id=...` with the video playing, and the email with the same link arrives alongside Link's receipt.
+4. A test purchase with card `4242 4242 4242 4242` lands on `/watch.html?session_id=...` with the video playing, and the email with the same link arrives alongside Link's receipt.
 5. The emailed link plays the video in a private window.
 
-If `/watch` returns the sales page or a 404 instead of the redirect, **Run script before cache** is switched off on the Pull Zone. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
+If `/watch.html` loads with an empty player instead of redirecting, **Run script before cache** is switched off on the Pull Zone. If the player is empty in the browser after a purchase but `curl` shows a signed `src`, the page reached `HTMLRewriter` compressed, so check the `Accept-Encoding: identity` line in `gateWatchPage`. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
 
 ## What this leaves out
 
@@ -164,4 +165,4 @@ If `/watch` returns the sales page or a 404 instead of the redirect, **Run scrip
 - Tax outside the countries Managed Payments covers. Stripe Tax can calculate and collect it inside Checkout.
 - A catalog. That needs a price and video ID per product, and a check that the paid session bought the video being watched.
 
-The [`htmlrewriter-cookie`](https://github.com/jamie-at-bunny/bunny-stream-paywall-stripe/tree/htmlrewriter-cookie) tag has an earlier version that keeps every page a static file, rewrites the player URL with `HTMLRewriter`, and gates access with a signed cookie, Bunny Database, and an emailed access code.
+The [`htmlrewriter-cookie`](https://github.com/jamie-at-bunny/bunny-stream-paywall-stripe/tree/htmlrewriter-cookie) tag has an earlier version that gates access with a signed cookie, Bunny Database, and an emailed access code in place of the session link.

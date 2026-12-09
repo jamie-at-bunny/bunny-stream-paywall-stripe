@@ -40,7 +40,7 @@ function redirect(location: string) {
 }
 
 const watchUrl = (sessionId: string) =>
-  `${env.SITE_URL}/watch?session_id=${encodeURIComponent(sessionId)}`;
+  `${env.SITE_URL}/watch.html?session_id=${encodeURIComponent(sessionId)}`;
 
 // ---------------------------------------------------------------------------
 // Stripe Checkout
@@ -57,7 +57,7 @@ async function startCheckout() {
     // Makes Stripe the merchant of record, so it handles the tax on this sale.
     managed_payments: { enabled: true },
     // {CHECKOUT_SESSION_ID} is a literal string. Stripe swaps in the real ID.
-    success_url: `${env.SITE_URL}/watch?session_id={CHECKOUT_SESSION_ID}`,
+    success_url: `${env.SITE_URL}/watch.html?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${env.SITE_URL}/`,
   });
   return redirect(session.url ?? "/");
@@ -98,40 +98,31 @@ async function signedEmbedUrl() {
 }
 
 // ---------------------------------------------------------------------------
-// The watch page, built per request so the signed URL is never cached
+// The watch page: a static file, gated on the way in and signed on the way out
 // ---------------------------------------------------------------------------
 
-async function watch(url: URL) {
+async function gateWatchPage(request: Request, url: URL) {
   if (!(await isPaid(url.searchParams.get("session_id")))) return redirect("/");
 
-  const page = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Watch: Edge Scripting from scratch</title>
-    <link rel="stylesheet" href="/styles.css" />
-  </head>
-  <body>
-    <main class="wide">
-      <h1>Edge Scripting from scratch</h1>
-      <iframe
-        src="${await signedEmbedUrl()}"
-        title="Edge Scripting from scratch"
-        allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
-        allowfullscreen
-      ></iframe>
-      <p>Bookmark this page to watch again. The link is in your email too.</p>
-    </main>
-  </body>
-</html>`;
+  // HTMLRewriter can only read uncompressed HTML, so ask for the page as it is.
+  const headers = new Headers(request.headers);
+  headers.set("Accept-Encoding", "identity");
+  return new Request(request, { headers });
+}
 
-  return new Response(page, {
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "private, no-store",
-    },
-  });
+async function signWatchPage(response: Response) {
+  const src = await signedEmbedUrl();
+  const page = new HTMLRewriter()
+    .on("iframe#player", {
+      element(player) {
+        player.setAttribute("src", src);
+      },
+    })
+    .transform(response);
+
+  const headers = new Headers(page.headers);
+  headers.set("Cache-Control", "private, no-store");
+  return new Response(page.body, { status: page.status, headers });
 }
 
 // ---------------------------------------------------------------------------
@@ -193,8 +184,14 @@ BunnySDK.net.http
     const route = `${request.method} ${url.pathname}`;
 
     if (route === "POST /buy") return startCheckout();
-    if (route === "GET /watch") return watch(url);
     if (route === "POST /webhooks/stripe") return stripeWebhook(request);
+    if (url.pathname === "/watch.html") return gateWatchPage(request, url);
 
     return request;
+  })
+  .onClientResponse(async ({ request, response }) => {
+    const isWatchPage = new URL(request.url).pathname === "/watch.html";
+    if (!isWatchPage || response.status !== 200) return response;
+
+    return signWatchPage(response);
   });
