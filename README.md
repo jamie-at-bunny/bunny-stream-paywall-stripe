@@ -35,7 +35,7 @@ The script is the only component that holds secrets.
 
 ## Set it up
 
-You'll need a [bunny.net](https://bunny.net) account with the bunny.net CLI installed, a Stripe account in test mode with the [Stripe CLI](https://docs.stripe.com/stripe-cli), and a [Resend](https://resend.com) API key (or any email provider with an HTTP API).
+You'll need a [bunny.net](https://bunny.net) account with the bunny.net CLI installed, a Stripe account in test mode with the [Stripe CLI](https://docs.stripe.com/stripe-cli), and a [Lettermint](https://lettermint.co) project API token (or a key for any other email provider, such as [Resend](https://resend.com)).
 
 ### 1. Lock the video
 
@@ -77,7 +77,7 @@ stripe prices create \
   -d "product_data[tax_code]=txcd_20060158"
 ```
 
-Open **Settings > Managed Payments** in the Stripe Dashboard and accept its terms. Managed Payments makes Stripe the merchant of record, so Stripe calculates, collects, and remits the tax in the countries it covers. It needs your account's default API version to be `2025-03-31.basil` or later. To handle the tax yourself, remove the `managed_payments[enabled]` line from `startCheckout` in `script/main.ts`.
+Open **Settings > Managed Payments** in the Stripe Dashboard and accept its terms. Managed Payments makes Stripe the merchant of record, so Stripe calculates, collects, and remits the tax in the countries it covers. It needs API version `2025-03-31.basil` or later, and the Stripe SDK the script imports sends a newer one with every request. To handle the tax yourself, remove the `managed_payments` line from `startCheckout` in `script/main.ts`.
 
 Create a restricted API key with write access to Checkout Sessions and read access to PaymentIntents and Charges. The script reads the charge to spot refunds.
 
@@ -133,7 +133,7 @@ bunny scripts env set STRIPE_SECRET_KEY rk_test_... --secret
 Or fill in a local `.env` and push it in one go:
 
 ```bash
-bunny scripts env push --all --secrets STRIPE_SECRET_KEY,STRIPE_WEBHOOK_SECRET,STREAM_TOKEN_KEY,RESEND_API_KEY
+bunny scripts env push --all --secrets STRIPE_SECRET_KEY,STRIPE_WEBHOOK_SECRET,STREAM_TOKEN_KEY,LETTERMINT_PROJECT_TOKEN
 ```
 
 Deploy it:
