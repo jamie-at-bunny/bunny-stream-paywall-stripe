@@ -1,5 +1,7 @@
 import * as BunnySDK from "npm:@bunny.net/edgescript-sdk@0.13.0";
 import process from "node:process";
+import { Lettermint } from "npm:lettermint@3";
+import Stripe from "npm:stripe@23";
 import * as z from "npm:zod@4";
 
 // Parsed at startup, so a missing secret stops the script on its first run
@@ -13,7 +15,7 @@ const env = z
     STREAM_LIBRARY_ID: z.string().min(1),
     STREAM_VIDEO_ID: z.string().min(1),
     STREAM_TOKEN_KEY: z.string().min(1),
-    RESEND_API_KEY: z.string().min(1),
+    LETTERMINT_PROJECT_TOKEN: z.string().startsWith("lm_"),
     EMAIL_FROM: z.string().min(1),
   })
   .parse(process.env);
@@ -33,88 +35,46 @@ async function sha256(input: string) {
   return toHex(await crypto.subtle.digest("SHA-256", encoder.encode(input)));
 }
 
-async function hmac(secret: string, message: string) {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  return toHex(await crypto.subtle.sign("HMAC", key, encoder.encode(message)));
-}
-
-// Compare two strings without leaking where they differ.
-function safeEqual(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
 function redirect(location: string) {
   return new Response(null, { status: 303, headers: { Location: location } });
 }
 
 const watchUrl = (sessionId: string) =>
-  `${env.SITE_URL}/watch?session_id=${encodeURIComponent(sessionId)}`;
+  `${env.SITE_URL}/watch.html?session_id=${encodeURIComponent(sessionId)}`;
 
 // ---------------------------------------------------------------------------
 // Stripe Checkout
 // ---------------------------------------------------------------------------
 
-const CheckoutSession = z.object({
-  id: z.string(),
-  payment_status: z.enum(["paid", "unpaid", "no_payment_required"]),
-  customer_details: z.object({ email: z.email().nullable() }).nullable(),
+const stripe = new Stripe(env.STRIPE_SECRET_KEY, {
+  httpClient: Stripe.createFetchHttpClient(),
 });
-
-async function stripe<T>(schema: z.ZodType<T>, path: string, body?: URLSearchParams) {
-  const response = await fetch(`https://api.stripe.com/v1/${path}`, {
-    method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}` },
-    body,
-  });
-  if (!response.ok) throw new Error(`Stripe returned ${response.status}`);
-  return schema.parse(await response.json());
-}
 
 async function startCheckout() {
-  const session = await stripe(
-    CheckoutSession.extend({ url: z.url() }),
-    "checkout/sessions",
-    new URLSearchParams({
-      mode: "payment",
-      "line_items[0][price]": env.STRIPE_PRICE_ID,
-      "line_items[0][quantity]": "1",
-      // Makes Stripe the merchant of record, so it handles the tax on this sale.
-      "managed_payments[enabled]": "true",
-      // {CHECKOUT_SESSION_ID} is a literal string. Stripe swaps in the real ID.
-      success_url: `${env.SITE_URL}/watch?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${env.SITE_URL}/`,
-    }),
-  );
-  return redirect(session.url);
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    line_items: [{ price: env.STRIPE_PRICE_ID, quantity: 1 }],
+    // Makes Stripe the merchant of record, so it handles the tax on this sale.
+    managed_payments: { enabled: true },
+    // {CHECKOUT_SESSION_ID} is a literal string. Stripe swaps in the real ID.
+    success_url: `${env.SITE_URL}/watch.html?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${env.SITE_URL}/`,
+  });
+  return redirect(session.url ?? "/");
 }
-
-// The charge comes back inside the session, so one request answers both
-// "was it paid?" and "was it refunded?".
-const SessionWithCharge = CheckoutSession.extend({
-  payment_intent: z
-    .object({ latest_charge: z.object({ refunded: z.boolean() }).nullable() })
-    .nullable(),
-});
 
 // The session ID is the access key. Anyone can type one into a URL, so every
 // visit asks Stripe whether that session was paid and not refunded since.
+// The charge comes back inside the session, so one request answers both.
 async function isPaid(id: string | null) {
   if (!id?.startsWith("cs_")) return false;
   try {
-    const session = await stripe(
-      SessionWithCharge,
-      `checkout/sessions/${encodeURIComponent(id)}?expand[]=payment_intent.latest_charge`,
-    );
-    const refunded = session.payment_intent?.latest_charge?.refunded ?? false;
+    const session = await stripe.checkout.sessions.retrieve(id, {
+      expand: ["payment_intent.latest_charge"],
+    });
+    const intent = session.payment_intent;
+    const charge = typeof intent === "object" ? intent?.latest_charge : null;
+    const refunded = typeof charge === "object" && charge?.refunded === true;
     return session.payment_status === "paid" && !refunded;
   } catch {
     return false;
@@ -138,85 +98,68 @@ async function signedEmbedUrl() {
 }
 
 // ---------------------------------------------------------------------------
-// The watch page, built per request so the signed URL is never cached
+// The watch page: a static file, gated on the way in and signed on the way out
 // ---------------------------------------------------------------------------
 
-async function watch(url: URL) {
+async function gateWatchPage(request: Request, url: URL) {
   if (!(await isPaid(url.searchParams.get("session_id")))) return redirect("/");
 
-  const page = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Watch: Edge Scripting from scratch</title>
-    <link rel="stylesheet" href="/styles.css" />
-  </head>
-  <body>
-    <main class="wide">
-      <h1>Edge Scripting from scratch</h1>
-      <iframe
-        src="${await signedEmbedUrl()}"
-        title="Edge Scripting from scratch"
-        allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture"
-        allowfullscreen
-      ></iframe>
-      <p>Bookmark this page to watch again. The link is in your email too.</p>
-    </main>
-  </body>
-</html>`;
+  // HTMLRewriter can only read uncompressed HTML, so ask for the page as it is.
+  const headers = new Headers(request.headers);
+  headers.set("Accept-Encoding", "identity");
+  return new Request(request, { headers });
+}
 
-  return new Response(page, {
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "private, no-store",
-    },
-  });
+async function signWatchPage(response: Response) {
+  const src = await signedEmbedUrl();
+  const page = new HTMLRewriter()
+    .on("iframe#player", {
+      element(player) {
+        player.setAttribute("src", src);
+      },
+    })
+    .transform(response);
+
+  const headers = new Headers(page.headers);
+  headers.set("Cache-Control", "private, no-store");
+  return new Response(page.body, { status: page.status, headers });
 }
 
 // ---------------------------------------------------------------------------
 // Stripe webhook: emails every buyer their watch link
 // ---------------------------------------------------------------------------
 
+const lettermint = new Lettermint({ sendingToken: env.LETTERMINT_PROJECT_TOKEN });
+
 async function sendLink(to: string, sessionId: string) {
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${env.RESEND_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM,
-      to,
-      subject: "Your video is ready",
-      text: `Thanks for buying. Watch any time, on any device, at ${watchUrl(sessionId)}`,
-    }),
+  await lettermint.emails.send({
+    from: env.EMAIL_FROM,
+    to: [to],
+    subject: "Your video is ready",
+    text: `Thanks for buying. Watch any time, on any device, at ${watchUrl(sessionId)}`,
   });
-  if (!response.ok) throw new Error(`Email provider returned ${response.status}`);
 }
 
-const StripeEvent = z.object({
-  type: z.string(),
-  data: z.object({ object: z.unknown() }),
-});
+const webCrypto = Stripe.createSubtleCryptoProvider();
 
 async function stripeWebhook(request: Request) {
-  // The signature covers the exact raw body, so don't parse it first.
-  const payload = await request.text();
-  const header = request.headers.get("stripe-signature") ?? "";
-
-  const timestamp = header.match(/t=(\d+)/)?.[1] ?? "";
-  const signatures = [...header.matchAll(/v1=([a-f0-9]+)/g)].map((m) => m[1]);
-  const expected = await hmac(env.STRIPE_WEBHOOK_SECRET, `${timestamp}.${payload}`);
-
-  const fresh = Math.abs(Date.now() / 1000 - Number(timestamp)) < 300;
-  const genuine = signatures.some((signature) => safeEqual(signature, expected));
-  if (!fresh || !genuine) return new Response("Invalid signature", { status: 400 });
+  let event: Stripe.Event;
+  try {
+    // The signature covers the exact raw body, so pass the text as it arrived.
+    event = await stripe.webhooks.constructEventAsync(
+      await request.text(),
+      request.headers.get("stripe-signature") ?? "",
+      env.STRIPE_WEBHOOK_SECRET,
+      undefined,
+      webCrypto,
+    );
+  } catch {
+    return new Response("Invalid signature", { status: 400 });
+  }
 
   try {
-    const event = StripeEvent.parse(JSON.parse(payload));
     if (event.type === "checkout.session.completed") {
-      const session = CheckoutSession.parse(event.data.object);
+      const session = event.data.object;
       const email = session.customer_details?.email;
       if (session.payment_status === "paid" && email) {
         await sendLink(email, session.id);
@@ -241,8 +184,14 @@ BunnySDK.net.http
     const route = `${request.method} ${url.pathname}`;
 
     if (route === "POST /buy") return startCheckout();
-    if (route === "GET /watch") return watch(url);
     if (route === "POST /webhooks/stripe") return stripeWebhook(request);
+    if (url.pathname === "/watch.html") return gateWatchPage(request, url);
 
     return request;
+  })
+  .onClientResponse(async ({ request, response }) => {
+    const isWatchPage = new URL(request.url).pathname === "/watch.html";
+    if (!isWatchPage || response.status !== 200) return response;
+
+    return signWatchPage(response);
   });
