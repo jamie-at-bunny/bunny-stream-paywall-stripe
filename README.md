@@ -145,24 +145,23 @@ bunny scripts deploy <file>
 
 ## Check it works
 
-1. `curl -I "https://<your-site>/watch.html?session_id=cs_test_made_up"` returns a `303` to `/`.
-2. The unsigned player URL, `https://player.mediadelivery.net/embed/{library_id}/{video_id}`, returns `403`.
-3. The `playlist.m3u8` URL from the watch page's network tab returns `403` once you remove its query string.
-4. A test purchase with card `4242 4242 4242 4242` lands on `/watch.html?session_id=...` with the video playing, and the email with the same link arrives alongside Link's receipt.
-5. The emailed link plays the video in a private window.
+Buy the video with Stripe's test card, `4242 4242 4242 4242`. You should land on the watch page with the video playing, and the same link should turn up in your inbox. Open it in a private window and it plays there too.
 
-If `/watch.html` loads with an empty player instead of redirecting, **Run script before cache** is switched off on the Pull Zone. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
+Then try to get in without paying:
+
+```bash
+curl -I "https://<your-site>/watch.html?session_id=cs_test_made_up"
+```
+
+That should send you back to `/` with a `303`. The bare player URL, `https://player.mediadelivery.net/embed/{library_id}/{video_id}`, should give you a `403`.
+
+If the watch page loads with an empty player for anyone, **Run script before cache** is off on the Pull Zone. If the player shows a 403 after you've paid, check `STREAM_TOKEN_KEY` and `STREAM_VIDEO_ID`.
 
 ## What this leaves out
 
-- Anyone with a watch link can watch. That's the price of having no accounts and no database.
-- A partial refund leaves the link working. A full refund switches it off on the next visit.
-- Every visit to the watch page makes one Stripe API call, so the page doesn't load while Stripe is down.
-- Stripe can deliver a webhook more than once, so a buyer may occasionally get the email twice.
-- Buyers can still save the video with a download tool. MediaCage Enterprise DRM is strongly recommended for content you need to protect.
-- A copied player link stops working with its four-hour token, but the file URLs the player loads last up to ten hours.
-- Allowed domains only stops other sites that send a referrer. A request with no referrer still passes.
-- Tax outside the countries Managed Payments covers. Stripe Tax can calculate and collect it inside Checkout.
-- A catalog. That needs a price and video ID per product, and a check that the paid session bought the video being watched.
-
-The [`htmlrewriter-cookie`](https://github.com/jamie-at-bunny/bunny-stream-paywall-stripe/tree/htmlrewriter-cookie) tag has an earlier version that gates access with a signed cookie, Bunny Database, and an emailed access code in place of the session link.
+- **Sharing.** Anyone with the link can watch. I'm fine with that for a £29 workshop, and a full refund turns the link off.
+- **Downloads.** Someone determined can still save the video. Look at MediaCage Enterprise DRM if that matters for what you sell.
+- **Stripe outages.** Every visit checks with Stripe, so the watch page goes down when Stripe does.
+- **Duplicate emails.** Stripe sometimes sends a webhook twice, so a buyer might get two emails.
+- **Tax in every country.** Managed Payments covers 80-plus countries. Stripe Tax can handle the rest.
+- **A catalog.** Selling several videos needs a price and video ID for each, plus a check that the session bought the video being watched.
