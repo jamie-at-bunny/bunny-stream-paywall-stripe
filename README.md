@@ -151,7 +151,7 @@ bunny scripts deploy <file>
 4. A test purchase with card `4242 4242 4242 4242` lands on `/watch.html?session_id=...` with the video playing, and the email with the same link arrives alongside Link's receipt.
 5. The emailed link plays the video in a private window.
 
-If `/watch.html` loads with an empty player instead of redirecting, **Run script before cache** is switched off on the Pull Zone. If the player is empty in the browser after a purchase but `curl` shows a signed `src`, the page reached `HTMLRewriter` compressed, so check the `Accept-Encoding: identity` line in `gateWatchPage`. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
+If `/watch.html` loads with an empty player instead of redirecting, **Run script before cache** is switched off on the Pull Zone. If the player shows a 403 after a successful purchase, check that `STREAM_TOKEN_KEY` holds the token authentication key and that `STREAM_VIDEO_ID` matches the video.
 
 ## What this leaves out
 
